@@ -338,6 +338,34 @@ function updatePrimary(added = false) {
   view.querySelector('.buy-checkout').hidden = !added;
 }
 
+const PREFERRED_MU_DIAM = {
+  osstem: '4.8',
+  dentium: '4.5',
+  straumann: '4.6',
+  'nobel-biocare': '4.8',
+  megagen: '4.8',
+};
+
+function extractDiam(item) {
+  const dims = String(item.dimensions || '');
+  const platMatch = dims.match(/Платформа\s*Ø\s*(\d+(?:[.,]\d+)?)/i) || dims.match(/Ø\s*(\d+(?:[.,]\d+)?)/i);
+  if (platMatch) return canonNum(platMatch[1]);
+  const code = String(item.article || item.oem || '');
+  const slashMatch = code.match(/[/\-](4\.8|4\.5|5\.5|4\.6|4\.0|3\.5|5\.0)(?:[^\d]|$)/);
+  if (slashMatch) return canonNum(slashMatch[1]);
+  const hundredMatch = code.match(/(?:SSHC|MERR|SPU|SCC\s*)(400|480|500|45|55)(?:[^\d]|$)/i);
+  if (hundredMatch) {
+    const raw = hundredMatch[1];
+    return canonNum(raw.length === 3 ? Number(raw) / 100 : Number(raw) / 10);
+  }
+  return '';
+}
+
+function extractHeight(item) {
+  const m = String(item.dimensions || '').match(/\bH\s*(\d+(?:[.,]\d+)?)/i);
+  return m ? parseFloat(m[1].replace(',', '.')) : null;
+}
+
 function buildKitIndex() {
   const index = Object.create(null);
   for (const item of allItems) {
@@ -348,7 +376,10 @@ function buildKitIndex() {
     for (const items of Object.values(types)) {
       items.sort((a, b) => Number(Boolean(b.price)) - Number(Boolean(a.price)) ||
         Number(Boolean(b.image)) - Number(Boolean(a.image)) ||
-        Number(a.typical) - Number(b.typical) || Number(a.number) - Number(b.number));
+        Number(a.typical) - Number(b.typical) ||
+        (b.series?.length || 1) - (a.series?.length || 1) ||
+        (extractHeight(a) ?? 99) - (extractHeight(b) ?? 99) ||
+        String(a.number).localeCompare(String(b.number), 'en', { numeric: true }));
     }
   }
   return index;
@@ -371,20 +402,41 @@ function lineMatch(source, candidate) {
 
 function recommend(item) {
   const types = kitIndex[item.system_slug];
+  if (!types) return [];
+  const isMuSource = item.level === 'МЮ' || item.type.includes('multiunit') || item.type.endsWith('-mu');
+  const targetDiam = extractDiam(item) || (isMuSource ? (PREFERRED_MU_DIAM[item.system_slug] || '') : '');
+  const preferredDiam = PREFERRED_MU_DIAM[item.system_slug] || '';
   return (KIT_RULES[item.type] || []).flatMap(alternatives => {
     for (const key of alternatives) {
+      const isMuCandidate = key.endsWith('-mu');
       let best;
       let rank = -1;
       for (const candidate of types[key] || []) {
         if (candidate.id === item.id || cart[candidate.id]) continue;
-        if (item.platform && candidate.platform && item.platform !== candidate.platform) continue;
-        const match = lineMatch(item.line, candidate.line);
-        if (match < 0) continue;
-        const score = (item.platform && item.platform === candidate.platform ? 3 : 0) + match;
+        const candDiam = extractDiam(candidate);
+        if (isMuCandidate) {
+          // На уровне мультиюнита стыковка определяется диаметром конуса МЮ (например Ø 4,8 мм для Osstem, Ø 4,5/5,5 мм для Dentium).
+          if (targetDiam && candDiam && candDiam !== targetDiam) continue;
+          if (!targetDiam && preferredDiam && candDiam && candDiam !== preferredDiam) continue;
+        } else {
+          if (item.platform && candidate.platform && item.platform !== candidate.platform) continue;
+          const match = lineMatch(item.line, candidate.line);
+          if (match < 0) continue;
+        }
+        let score = 0;
+        if (targetDiam && candDiam === targetDiam) score += 8;
+        else if (!candDiam) score += 2;
+        if (!isMuCandidate) {
+          score += (item.platform && item.platform === candidate.platform ? 3 : 0) + Math.max(0, lineMatch(item.line, candidate.line));
+        }
+        if (candidate.price) score += 2;
+        if (candidate.image && !candidate.typical) score += 3;
+        if ((candidate.series?.length || 1) > 1) score += 2;
+        const h = extractHeight(candidate);
+        if (key === 'caps-mu' && h !== null && h <= 6.6) score += 2;
         if (score > rank) {
           best = candidate;
           rank = score;
-          if (score === (item.platform ? 3 : 0) + (item.line ? 2 : 0)) break;
         }
       }
       if (best) return [best];
@@ -1066,15 +1118,16 @@ function checkout(draft, inCart = false) {
   const suffix = draftSuffix(draft);
   const link = (classes, name, url, action) =>
     '<a class="' + classes + '" data-channel="' + action + '"' +
-    (action === 'max' ? ' data-action="order-max"' : '') + ' href="' + e(url) +
-    '" target="_blank" rel="noopener noreferrer">' + name + '</a>';
+    (action === 'max' ? ' data-action="order-max"' : action === 'telegram' ? ' data-action="order-tg"' : '') +
+    ' href="' + e(url) + '" target="_blank" rel="noopener noreferrer">' + name + '</a>';
   return '<div class="checkout">' +
     link('order primary', inCart ? 'Оформить в Telegram' : 'Telegram', db.telegram + suffix, 'telegram') +
-    '<div class="checkout-channels">' + link('order secondary', 'MAX', db.max, 'max') +
+    '<div class="checkout-channels">' +
     link('order secondary', 'WhatsApp', db.whatsapp + suffix, 'whatsapp') +
-    '</div><button class="subaction" data-action="copy-order">Скопировать заказ</button>' +
+    link('order secondary', 'MAX', db.max, 'max') +
+    '</div><div class="checkout-actions"><button class="subaction" data-action="copy-order">Скопировать заказ</button>' +
     (inCart ? '<button class="subaction" data-action="order-cart" aria-expanded="false">Текст заказа</button>' : '') +
-    '<p class="note draft-limit"' + (suffix ? ' hidden' : '') + '>Скопируйте текст заказа и вставьте в чат.</p>' +
+    '</div><p class="note draft-limit"' + (suffix ? ' hidden' : '') + '>Скопируйте текст заказа и вставьте в чат.</p>' +
     '<p id="feedback" class="feedback" role="status"></p></div>';
 }
 
@@ -1089,9 +1142,10 @@ function cartHtml() {
   if (!entries.length) return '<p class="empty">Корзина пуста. Добавьте изделия из каталога.</p>' +
     '<a class="subaction" href="#' + (db.all ? 'systems' : db.slug) + '">Перейти к системам</a>';
   orderDraft = orderText(entries);
-  return '<div class="cart-groups">' + cartGroups(entries) + '</div><section class="cart-kit">' + cartKit(entries) +
-    '</section><div class="cart-totals" aria-live="polite">' + cartTotals(totals(entries)) +
-    '</div>' + checkout(orderDraft, true) + draftField(orderDraft, true);
+  return '<div class="cart-groups">' + cartGroups(entries) + '</div>' +
+    '<div class="cart-totals" aria-live="polite">' + cartTotals(totals(entries)) + '</div>' +
+    checkout(orderDraft, true) + draftField(orderDraft, true) +
+    '<section class="cart-kit">' + cartKit(entries) + '</section>';
 }
 
 function updateCartModal(changedId = '') {
@@ -1216,6 +1270,9 @@ document.addEventListener('click', async event => {
   }
   if (action === 'order-cart') {
     showOrderDraft(button.getAttribute('aria-expanded') !== 'true');
+  }
+  if (action === 'order-tg') {
+    copyText(orderDraft);
   }
   if (action === 'order-max' || action === 'copy-order') {
     event.preventDefault();

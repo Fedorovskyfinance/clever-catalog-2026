@@ -348,6 +348,7 @@ body.has-dock .page { padding-bottom: calc(96px + env(safe-area-inset-bottom)); 
 .cart-totals > .total-price { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin: 4px 0; font-size: 18px; }
 .checkout { margin-top: 10px; }
 .checkout-channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.checkout-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; flex-wrap: wrap; }
 .checkout .subaction + .subaction { margin-left: 12px; }
 @media (prefers-reduced-motion: reduce) {
   .dock { animation: none; }
