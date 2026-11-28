@@ -231,7 +231,9 @@ function systemsView() {
     countText(system.count) + ' <span>→</span></p></a>').join('');
   return '<section class="page systems">' + bar('', 'Каталог') +
     '<div class="systemtitle"><h1>Системы</h1><p>Нажмите на систему — ' + countText(allItems.length) +
-    '</p></div><nav class="grid" aria-label="Системы">' + systemCards + '</nav></section>';
+    '</p></div><nav class="grid" aria-label="Системы">' + systemCards + '</nav>' +
+    '<footer class="bookfoot">CLEVER DENTAL · ' + e(db.phone_label || 'Отдел продаж') +
+    ': <a href="' + e(db.tel) + '">' + e(db.phone) + '</a></footer></section>';
 }
 
 function systemView(system) {
@@ -257,8 +259,8 @@ function systemView(system) {
     '</p></div><div class="tilegroup">' + tiles +
     '</div><nav class="types-nav" aria-label="Типы изделий"><h2>Все типы изделий</h2>' +
     groups + '</nav><button class="subaction" data-action="share">Скопировать ссылку на систему</button>' +
-    '<footer class="bookfoot">CLEVER DENTAL · <a href="' + db.tel + '">' +
-    e(db.phone) + '</a></footer></section>';
+    '<footer class="bookfoot">CLEVER DENTAL · ' + e(db.phone_label || 'Отдел продаж') +
+    ': <a href="' + e(db.tel) + '">' + e(db.phone) + '</a></footer></section>';
 }
 
 function displaySize(text) {
@@ -1126,7 +1128,10 @@ function checkout(draft, inCart = false) {
     '<div class="checkout-channels">' +
     link('order secondary', 'WhatsApp', db.whatsapp + suffix, 'whatsapp') +
     link('order secondary', 'MAX', db.max, 'max') +
-    '</div><div class="checkout-actions"><button class="subaction" data-action="copy-order">Скопировать заказ</button>' +
+    '</div>' +
+    '<a class="checkout-call" data-channel="phone" href="' + e(db.tel) + '">' +
+    '<span>' + e(db.phone_label || 'Отдел продаж') + '</span><strong>' + e(db.phone) + '</strong></a>' +
+    '<div class="checkout-actions"><button class="subaction" data-action="copy-order">Скопировать заказ</button>' +
     (inCart ? '<button class="subaction" data-action="order-cart" aria-expanded="false">Текст заказа</button>' : '') +
     '</div><p class="note draft-limit"' + (suffix ? ' hidden' : '') + '>Скопируйте текст заказа и вставьте в чат.</p>' +
     '<p id="feedback" class="feedback" role="status"></p></div>';
