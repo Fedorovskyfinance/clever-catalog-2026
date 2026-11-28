@@ -31,5 +31,14 @@
 </div>
 <div id="status" class="visually-hidden" role="status" aria-live="polite"></div>
 <noscript><p class="page">Для поиска и просмотра каталога включите JavaScript.</p></noscript>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  if (location.hash.length > 1) return;
+  try {
+    const cart = JSON.parse(localStorage.getItem("clever-catalog-v1-systems") || localStorage.getItem('clever-catalog-v1-osstem') || '{}');
+    if (Object.keys(cart).length) window.dispatchEvent(new Event('hashchange'));
+  } catch (error) { /* Недоступное хранилище не мешает открыть каталог. */ }
+});
+</script>
 </body>
 </html>

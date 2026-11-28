@@ -18,6 +18,29 @@ const listScroll = new Map();
 const priceFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const arrow = '<span class="next" aria-hidden="true">→</span>';
 const typicalLabel = 'Внешний вид типовой';
+const bagIcon = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 8h14l1 13H4L5 8Z M9 9V6a3 3 0 0 1 6 0v3"/></svg>';
+const trashIcon = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>';
+const abutmentKit = [['screws'], ['open-transfers', 'closed-transfers'], ['analogs']];
+const atMultiunit = rules => rules.map(types => types.map(type => type + '-mu'));
+const multiunitKit = [['caps-mu'], ['open-transfers-mu', 'closed-transfers-mu', 'transfers-generic-mu'],
+  ['analogs-mu'], ['ti-bases-mu']];
+const KIT_RULES = {
+  'angled-multiunits': multiunitKit,
+  'straight-multiunits': multiunitKit,
+  'ti-bases': abutmentKit,
+  'ti-bases-mu': atMultiunit(abutmentKit),
+  'straight-abutments': abutmentKit,
+  'angled-abutments': abutmentKit,
+  'temporary-abutments': abutmentKit,
+  'temporary-abutments-mu': atMultiunit(abutmentKit),
+  healing: [['open-transfers', 'closed-transfers', 'transfers-generic'], ['analogs']],
+  scanbodies: [['analogs'], ['ti-bases']],
+  'scanbodies-mu': atMultiunit([['analogs'], ['ti-bases']]),
+};
+let dock;
+let dockObserver;
+let primaryVisible = false;
+let kitIndex;
 let cart = readCart();
 let activeModal = '';
 let previousFocus = null;
@@ -53,17 +76,97 @@ function saveCart() {
   try {
     localStorage.setItem(cartKey, JSON.stringify(cart));
   } catch (error) {
-    status.textContent = 'Браузер ограничил сохранение списка. Он доступен до закрытия страницы.';
+    status.textContent = 'Браузер ограничил сохранение корзины. Она доступна до закрытия страницы.';
   }
   syncCart();
 }
 
+function totals(entries) {
+  let units = 0;
+  let subtotal = 0;
+  let unpriced = 0;
+  for (const [id, quantity] of entries) {
+    units += quantity;
+    if (db.items[id].price) subtotal += db.items[id].price * quantity;
+    else unpriced++;
+  }
+  return { positions: entries.length, units, subtotal, unpriced };
+}
+
+function money(kopecks) {
+  return priceFormat.format(kopecks / 100) + '\u00a0₽';
+}
+
+function syncDock(summary = totals(Object.entries(cart))) {
+  const entries = Object.entries(cart);
+  dock.hidden = !summary.positions || Boolean(activeModal) || primaryVisible;
+  document.body.classList.toggle('has-dock', !dock.hidden);
+  const pill = dock.querySelector('.dock-pill');
+  if (!pill || !summary.positions) return;
+  const thumbs = entries
+    .map(([id]) => db.items[id]?.image)
+    .filter((img, idx, arr) => img && arr.indexOf(img) === idx)
+    .slice(0, 2);
+  const avatars = thumbs.length
+    ? '<span class="dock-thumbs">' + thumbs.map(key =>
+        '<span class="dock-thumb"><img src="assets/' + e(key) + '-small.webp" alt=""></span>'
+      ).join('') + '</span>'
+    : '<span class="dock-icon" aria-hidden="true">' + bagIcon + '</span>';
+  const sumText = summary.subtotal
+    ? money(summary.subtotal) + (summary.unpriced ? ' +' : '')
+    : 'По запросу';
+  const html = '<span class="dock-left">' + avatars +
+    '<span class="dock-meta"><b>Корзина</b><span class="dock-count">' + summary.units + '\u00a0шт</span></span></span>' +
+    '<span class="dock-right"><span class="dock-sum">' + e(sumText) + '</span>' +
+    '<span class="dock-go" aria-hidden="true">›</span></span>';
+  if (pill.innerHTML !== html) pill.innerHTML = html;
+  pill.setAttribute('aria-label', 'Открыть корзину: ' + summary.units + ' шт' +
+    (summary.subtotal ? ', ' + money(summary.subtotal) : '') +
+    (summary.unpriced ? ', ещё ' + summary.unpriced + ' поз. по запросу' : ''));
+}
+
 function syncCart() {
-  const count = Object.keys(cart).length;
+  const summary = totals(Object.entries(cart));
   view.querySelectorAll('.bag').forEach(button => {
-    button.innerHTML = 'Список' + (count ? '<b>' + count + '</b>' : '');
-    button.setAttribute('aria-label', count ? 'Список, позиций: ' + count : 'Список заказа');
+    button.innerHTML = bagIcon + '<span>Корзина' + (summary.units ? ' · <b>' + summary.units + '</b>' : '') + '</span>';
+    button.setAttribute('aria-label', summary.units ? 'Корзина, ' + summary.units + ' шт.' : 'Корзина');
   });
+  if (activeItem) {
+    const primary = view.querySelector('.order.primary');
+    if (primary.classList.contains('is-added')) updatePrimary(Boolean(cart[activeItem.id]));
+    view.querySelectorAll('.kit-card [data-action="kit-add"]').forEach(button => {
+      const added = Boolean(cart[button.dataset.id]);
+      button.classList.toggle('is-added', added);
+      button.textContent = added ? '✓ Добавлено' : '+ В корзину';
+      button.disabled = added;
+    });
+  }
+  syncDock(summary);
+}
+
+function pulseCart() {
+  if (typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const badge = view.querySelector('.bag b');
+  for (const part of [badge, dock.hidden ? null : dock.querySelector('.dock-pill')]) {
+    part?.getAnimations?.().forEach(animation => animation.cancel());
+    part?.animate?.([{ scale: 1 }, { scale: 1.08 }, { scale: 1 }],
+      { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+}
+
+function observePrimary() {
+  dockObserver?.disconnect();
+  primaryVisible = false;
+  if (!activeItem || typeof IntersectionObserver === 'undefined') return;
+  const primary = view.querySelector('.order.primary');
+  const rect = primary.getBoundingClientRect();
+  primaryVisible = rect.top < window.innerHeight && rect.bottom > 0;
+  dockObserver = new IntersectionObserver(([entry], observer) => {
+    if (observer !== dockObserver) return;
+    primaryVisible = entry.isIntersecting;
+    syncDock();
+  });
+  dockObserver.observe(primary);
 }
 
 function quantityPhrase(count, forms) {
@@ -98,7 +201,7 @@ function shortImage(key, alt, opts = {}) {
 
 function bar(back, label) {
   return '<header class="bar"><a class="back" href="#' + back + '">' + e(label) +
-    '</a><div class="right"><button class="bag" data-action="cart">Список</button>' +
+    '</a><div class="right"><button class="bag" data-action="cart">Корзина</button>' +
     '<button class="loupe" data-action="search" aria-label="Поиск по каталогу"></button></div></header>';
 }
 
@@ -136,7 +239,7 @@ function systemView(system) {
   const tiles = system.featured.map((key, index) => {
     const group = db.groups[key];
     const title = '<div class="tilecopy"><small>' + countText(group.count) + '</small><h2>' +
-      e(group.title) + '</h2>' + (group.description ? '<p>' + e(group.description) + '</p>' : '') + '</div>';
+      e(group.short_title || group.title) + '</h2>' + (group.description ? '<p>' + e(group.description) + '</p>' : '') + '</div>';
     const photo = shortImage(group.image, '', { lazy: false });
     const feature = index === 0;
     return '<a class="tile' + (feature ? ' tile-angle' : '') + '" href="#t/' + key + '">' +
@@ -186,7 +289,7 @@ function listing(group) {
   const directions = ['Прямой', 'Угловой'].filter(direction => items.some(item => item.direction === direction));
   const controls = (platforms.length ? filterRow('Платформа', 'platform', platforms) : '') +
     (directions.length > 1 ? filterRow('Исполнение', 'direction', directions) : '');
-  const titleClass = group.title.split(/\s+/).some(word => word.length >= 13) ? ' class="long-word"' : '';
+  const titleClass = group.title.split(/\s+/).some(word => word.length >= 11) ? ' class="long-word"' : '';
   return '<section class="page listing themed"' + sysStyle(db.systems[group.system]) + '>' + bar(group.system, db.systems[group.system].label) + sysRail(group.system) + '<div class="typehead' +
     (group.image ? ' has-photo' : '') + '"><div><h1' + titleClass + '>' + e(group.title) + '</h1>' +
     (group.description ? '<p>' + e(group.description) + '</p>' : '') + '</div>' +
@@ -219,7 +322,88 @@ function qty(label, quantity, id = '') {
 }
 
 function price(item) {
-  return item.price ? priceFormat.format(item.price / 100) + ' ₽ за шт.' : 'Цена по запросу';
+  return item.price ? money(item.price) + ' за шт.' : 'Цена по запросу';
+}
+
+function addLabel(item, quantity) {
+  return 'В корзину' + (item.price ? ' · ' + money(item.price * quantity) : '');
+}
+
+function updatePrimary(added = false) {
+  const button = view.querySelector('.order.primary');
+  const quantity = amount(view.querySelector('[data-qty] input').value);
+  button.classList.toggle('is-added', added);
+  button.dataset.action = added ? 'cart' : 'add';
+  button.textContent = added ? '✓ В корзине (' + cart[activeItem.id] + ')' : addLabel(activeItem, quantity);
+  view.querySelector('.buy-checkout').hidden = !added;
+}
+
+function buildKitIndex() {
+  const index = Object.create(null);
+  for (const item of allItems) {
+    const system = index[item.system_slug] ??= Object.create(null);
+    (system[item.type] ??= []).push(item);
+  }
+  for (const types of Object.values(index)) {
+    for (const items of Object.values(types)) {
+      items.sort((a, b) => Number(Boolean(b.price)) - Number(Boolean(a.price)) ||
+        Number(Boolean(b.image)) - Number(Boolean(a.image)) ||
+        Number(a.typical) - Number(b.typical) || Number(a.number) - Number(b.number));
+    }
+  }
+  return index;
+}
+
+function lineMatch(source, candidate) {
+  if (!source || !candidate) return 0;
+  if (source === candidate) return 2;
+  const a = source.toUpperCase().split(/[\s/]+/);
+  const b = candidate.toUpperCase().split(/[\s/]+/);
+  const platforms = /^(NC|RC|NP|RP|WP|RN|WN|MINI|REGULAR)$/;
+  const aPlatforms = a.filter(token => platforms.test(token));
+  const bPlatforms = b.filter(token => platforms.test(token));
+  if (aPlatforms.length && bPlatforms.length && !aPlatforms.some(token => bPlatforms.includes(token))) return -1;
+  const aLines = a.filter(token => !platforms.test(token));
+  const bLines = b.filter(token => !platforms.test(token));
+  if (aLines.length && bLines.length && !aLines.some(token => bLines.includes(token))) return -1;
+  return a.some(token => b.includes(token)) ? 1 : -1;
+}
+
+function recommend(item) {
+  const types = kitIndex[item.system_slug];
+  return (KIT_RULES[item.type] || []).flatMap(alternatives => {
+    for (const key of alternatives) {
+      let best;
+      let rank = -1;
+      for (const candidate of types[key] || []) {
+        if (candidate.id === item.id || cart[candidate.id]) continue;
+        if (item.platform && candidate.platform && item.platform !== candidate.platform) continue;
+        const match = lineMatch(item.line, candidate.line);
+        if (match < 0) continue;
+        const score = (item.platform && item.platform === candidate.platform ? 3 : 0) + match;
+        if (score > rank) {
+          best = candidate;
+          rank = score;
+          if (score === (item.platform ? 3 : 0) + (item.line ? 2 : 0)) break;
+        }
+      }
+      if (best) return [best];
+    }
+    return [];
+  }).slice(0, 4);
+}
+
+function productKit(item) {
+  const suggestions = recommend(item);
+  if (!suggestions.length) return '';
+  const cards = suggestions.map(part =>
+    '<article class="kit-card"><a href="#p/' + part.id + '"><div class="kit-photo">' +
+    shortImage(part.image, part.title) + '</div><h3>' + e(part.title) + '</h3>' +
+    codeSpan(part) + '<p class="kit-price">' + (part.price ? money(part.price) : 'по запросу') + '</p></a>' +
+    '<button class="kit-button" data-action="kit-add" data-id="' + part.id + '">+ В корзину</button></article>'
+  ).join('');
+  return '<section class="product-kit"><h2>В комплект для ' + e(item.system) +
+    '</h2><p>Обычно берут вместе</p><div class="kit-rail">' + cards + '</div></section>';
 }
 
 function articleRows(item) {
@@ -255,13 +439,13 @@ function productView(item) {
     '</div>' + (item.typical ? '<figcaption>' + typicalLabel + '</figcaption>' : '') + '</figure>' +
     (article ? '<div class="codes" aria-label="Артикулы">' + articleRows(item) + '</div>' : '') +
     '<div class="buy"><div class="buy-title"><p class="price">' + price(item) + '</p>' + qty('Количество', 1) +
-    '</div><button class="order" data-action="order">Заказать ' +
-    (article ? '<small class="code">' + e(article) + '</small>' : '') +
-    arrow + '</button><div class="buy-sub"><button class="subaction" data-action="add">В список</button>' +
-    '<button class="subaction" data-action="share">Скопировать ссылку</button></div></div>' +
+    '</div><div class="buy-primary"><button class="order primary" data-action="add">' +
+    addLabel(item, 1) + '</button><button class="buy-checkout subaction" data-action="cart" hidden>Оформить →</button></div>' +
+    '<button class="order secondary" data-action="order">Быстрый заказ</button>' +
+    '<button class="subaction" data-action="share">Скопировать ссылку</button></div>' +
     '<section class="sizes"><h2>Размерный ряд</h2>' +
     (item.sizes.some(value => value.startsWith('G/H')) ? '<p class="hint">G/H — высота десны</p>' : '') +
-    series + '</section>' + pendingPrice + '</section>';
+    series + '</section>' + productKit(item) + pendingPrice + '</section>';
 }
 
 function route() {
@@ -293,6 +477,8 @@ function route() {
     view.innerHTML = cover;
   }
   lastRoute = hash;
+  if (activeItem && cart[activeItem.id]) updatePrimary(true);
+  observePrimary();
   syncCart();
   window.scrollTo(0, currentGroup && previous.startsWith('p/') ? listScroll.get(hash) || 0 : 0);
   const heading = view.querySelector('h1');
@@ -312,6 +498,7 @@ function showModal(name, heading, html) {
   document.body.style.overflow = 'hidden';
   sheet.scrollTop = 0;
   (sheetBody.querySelector('.search-input') || sheet.querySelector('.close')).focus();
+  syncDock();
 }
 
 function closeModal(restore = true) {
@@ -319,7 +506,11 @@ function closeModal(restore = true) {
   overlay.hidden = true;
   document.body.style.overflow = '';
   activeModal = '';
-  if (restore && previousFocus) previousFocus.focus();
+  syncDock();
+  if (restore && previousFocus) {
+    const fallback = view.querySelector('.bag') || view.querySelector('.loupe');
+    (previousFocus.isConnected && previousFocus.getClientRects().length ? previousFocus : fallback)?.focus();
+  }
 }
 
 function normalize(text) {
@@ -777,43 +968,164 @@ function openSearch() {
   find();
 }
 
+function groupedEntries(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const slug = db.items[entry[0]].system_slug;
+    if (!groups.has(slug)) groups.set(slug, []);
+    groups.get(slug).push(entry);
+  }
+  return Object.keys(db.systems).filter(slug => groups.has(slug)).map(slug => [slug, groups.get(slug)]);
+}
+
+function cartBadge(slug, count) {
+  const system = db.systems[slug];
+  return '<h3 class="cart-badge"' + sysStyle(system) + '><span>' + e(system.label) + '</span>' +
+    (count ? '<small>' + count + ' поз.</small>' : '') + '</h3>';
+}
+
+function miniPhoto(item) {
+  return '<div class="cart-photo">' + (item.image ? shortImage(item.image, '') : '') + '</div>';
+}
+
+function lineTotal(item, quantity) {
+  return item.price ? money(item.price * quantity) : 'по запросу';
+}
+
+function cartGroups(entries) {
+  return groupedEntries(entries).map(([slug, lines]) =>
+    '<section class="cart-group">' + cartBadge(slug, lines.length) + lines.map(([id, value]) => {
+      const item = db.items[id];
+      return '<article class="cart-line" data-cart-line="' + id + '">' + miniPhoto(item) +
+        '<div class="cart-copy"><a href="#p/' + id + '">' + e(item.title) + '</a><code>' +
+        e([itemCode(item), item.dimensions].filter(Boolean).join(' · ')) + '</code></div>' +
+        '<div class="cart-controls">' + qty('Количество ' + (itemCode(item) || item.title), value, id) +
+        '<button class="remove" data-action="remove" data-id="' + id + '" aria-label="Удалить ' +
+        e(item.title) + '">' + trashIcon + '</button><span class="line-total' + (item.price ? '' : ' muted') +
+        '">' + lineTotal(item, value) + '</span></div></article>';
+    }).join('') + '</section>'
+  ).join('');
+}
+
+function cartKit(entries) {
+  const suggestions = new Map();
+  for (const [id, quantity] of entries) {
+    for (const item of recommend(db.items[id])) {
+      suggestions.set(item.id, Math.max(suggestions.get(item.id) || 0, quantity));
+    }
+  }
+  let remaining = 8;
+  const groups = groupedEntries(suggestions).map(([slug, matches]) => {
+    const shown = matches.slice(0, Math.min(4, remaining));
+    remaining -= shown.length;
+    if (!shown.length) return '';
+    return '<section class="cart-kit-group">' + cartBadge(slug) + shown.map(([id, quantity]) => {
+      const item = db.items[id];
+      return '<article class="cart-kit-line">' + miniPhoto(item) + '<div class="cart-copy"><a href="#p/' +
+        id + '">' + e(item.title) + '</a><code>' + e(itemCode(item)) + '</code><p class="kit-price">' +
+        lineTotal(item, 1) + '</p></div><button class="kit-button" data-action="kit-add" data-id="' + id +
+        '" data-quantity="' + quantity + '">+ Добавить</button></article>';
+    }).join('') + '</section>';
+  }).join('');
+  return groups ? '<h2>Дополнить комплект</h2>' + groups : '';
+}
+
+function cartTotals(summary) {
+  return '<p class="muted">Позиций ' + summary.positions + ' · Штук ' + summary.units +
+    '</p><p class="total-price"><strong>Итого</strong><strong>' +
+    (summary.subtotal ? money(summary.subtotal) : 'по запросу') + '</strong></p>' +
+    (summary.unpriced ? '<p class="muted">+ ' + summary.unpriced + ' поз. по запросу</p>' : '');
+}
+
+function orderText(entries) {
+  let number = 0;
+  const blocks = groupedEntries(entries).map(([slug, lines]) =>
+    db.systems[slug].label + '\n' + lines.map(([id, count]) => {
+      const i = db.items[id];
+      const codes = i.article && i.article === i.oem ? 'CLEVER/OEM ' + i.oem :
+        [i.article && 'CLEVER ' + i.article, i.oem && 'OEM ' + i.oem].filter(Boolean).join(', ') ||
+        '№ по каталогу ' + i.number;
+      const dim = [i.dimensions, !i.sizes.length && i.size_label && i.size_label !== i.dimensions ? i.size_label : '']
+        .filter(Boolean).join(' · ');
+      return [++number + '. ' + i.title, i.system, dim, codes, count + ' шт.', lineTotal(i, count)]
+        .filter(Boolean).join(' · ');
+    }).join('\n')
+  );
+  const {positions, units, subtotal, unpriced} = totals(entries);
+  const total = 'Итого: ' + positions + ' поз., ' + units + ' шт. — ' +
+    (subtotal ? money(subtotal) : 'по запросу') + (unpriced ? ' (+ ' + unpriced + ' поз. по запросу)' : '');
+  return 'Здравствуйте! Хочу заказать:\n\n' + [...blocks, total].join('\n\n');
+}
+
+function draftSuffix(draft) {
+  const encoded = encodeURIComponent(draft);
+  return encoded.length < 16000 ? '?text=' + encoded : '';
+}
+
+function checkout(draft, inCart = false) {
+  const suffix = draftSuffix(draft);
+  const link = (classes, name, url, action) =>
+    '<a class="' + classes + '" data-channel="' + action + '"' +
+    (action === 'max' ? ' data-action="order-max"' : '') + ' href="' + e(url) +
+    '" target="_blank" rel="noopener noreferrer">' + name + '</a>';
+  return '<div class="checkout">' +
+    link('order primary', inCart ? 'Оформить в Telegram' : 'Telegram', db.telegram + suffix, 'telegram') +
+    '<div class="checkout-channels">' + link('order secondary', 'MAX', db.max, 'max') +
+    link('order secondary', 'WhatsApp', db.whatsapp + suffix, 'whatsapp') +
+    '</div><button class="subaction" data-action="copy-order">Скопировать заказ</button>' +
+    (inCart ? '<button class="subaction" data-action="order-cart" aria-expanded="false">Текст заказа</button>' : '') +
+    '<p class="note draft-limit"' + (suffix ? ' hidden' : '') + '>Скопируйте текст заказа и вставьте в чат.</p>' +
+    '<p id="feedback" class="feedback" role="status"></p></div>';
+}
+
+function draftField(draft, hidden = false) {
+  return '<div class="draft-field"' + (hidden ? ' hidden' : '') +
+    '><label for="draft" class="spec-label">Текст заказа</label>' +
+    '<textarea id="draft" class="draft" rows="5" readonly>' + e(draft) + '</textarea></div>';
+}
+
 function cartHtml() {
   const entries = Object.entries(cart);
-  if (!entries.length) return '<p class="empty">Список пуст. Добавьте изделия из каталога.</p>';
-  return entries.map(([id, value]) => {
-    const item = db.items[id];
-    return '<article class="cart-line"><a href="#p/' + id + '">' + e(item.title) +
-      ' ' + codeSpan(item) + '</a>' +
-      '<p class="caption">' + e([item.system, item.dimensions].filter(Boolean).join(' · ')) + '</p><div class="control">' +
-      qty('Количество ' + (itemCode(item) || item.title), value, id) +
-      '<button class="subaction" data-action="remove" data-id="' + id + '">Убрать</button></div></article>';
-  }).join('') + '<button class="order" data-action="order-cart">Заказать список' + arrow + '</button>';
+  if (!entries.length) return '<p class="empty">Корзина пуста. Добавьте изделия из каталога.</p>' +
+    '<a class="subaction" href="#' + (db.all ? 'systems' : db.slug) + '">Перейти к системам</a>';
+  orderDraft = orderText(entries);
+  return '<div class="cart-groups">' + cartGroups(entries) + '</div><section class="cart-kit">' + cartKit(entries) +
+    '</section><div class="cart-totals" aria-live="polite">' + cartTotals(totals(entries)) +
+    '</div>' + checkout(orderDraft, true) + draftField(orderDraft, true);
+}
+
+function updateCartModal(changedId = '') {
+  if (activeModal !== 'cart') return;
+  const entries = Object.entries(cart);
+  const groups = sheetBody.querySelector('.cart-groups');
+  if (!groups || !entries.length) {
+    sheetBody.innerHTML = cartHtml();
+    return;
+  }
+  if (changedId) {
+    sheetBody.querySelector('[data-cart-line="' + changedId + '"] .line-total').textContent =
+      lineTotal(db.items[changedId], cart[changedId]);
+  } else {
+    groups.innerHTML = cartGroups(entries);
+  }
+  sheetBody.querySelector('.cart-kit').innerHTML = cartKit(entries);
+  sheetBody.querySelector('.cart-totals').innerHTML = cartTotals(totals(entries));
+  orderDraft = orderText(entries);
+  document.getElementById('draft').value = orderDraft;
+  const suffix = draftSuffix(orderDraft);
+  sheetBody.querySelector('[data-channel="telegram"]').href = db.telegram + suffix;
+  sheetBody.querySelector('[data-channel="whatsapp"]').href = db.whatsapp + suffix;
+  sheetBody.querySelector('.draft-limit').hidden = Boolean(suffix);
 }
 
 function order(entries) {
-  const lines = entries.map(([id, count], index) => {
-    const i = db.items[id];
-    const codes = i.article && i.article === i.oem ? 'CLEVER/OEM ' + i.oem :
-      [i.article && 'CLEVER ' + i.article, i.oem && 'OEM ' + i.oem].filter(Boolean).join(', ') ||
-      '№ по каталогу ' + i.number;
-    const dim = [i.dimensions, !i.sizes.length && i.size_label && i.size_label !== i.dimensions ? i.size_label : '']
-      .filter(Boolean).join(' · ');
-    return (index + 1) + '. ' + i.title + ' · ' + i.system +
-      (dim ? ' · ' + dim : '') + ' · ' + codes + ' · ' + amount(count) + ' шт.';
-  });
-  orderDraft = 'Здравствуйте! Хочу заказать:\n\n' + lines.join('\n');
-  const link = (name, url) =>
-    '<a class="channel" href="' + e(url) + '" target="_blank" rel="noopener noreferrer">' + name + arrow + '</a>';
-  const encoded = encodeURIComponent(orderDraft);
-  const canPrefill = encoded.length < 16000;
-  const suffix = canPrefill ? '?text=' + encoded : '';
-  showModal('order', 'Заказать', '<label for="draft" class="spec-label">Текст заявки</label>' +
-    '<textarea id="draft" class="draft" rows="5" readonly>' + e(orderDraft) + '</textarea>' +
-    link('Telegram', db.telegram + suffix) + link('MAX', db.max) + link('WhatsApp', db.whatsapp + suffix) +
-    '<button class="channel" data-action="copy-order">Скопировать заявку' + arrow + '</button>' +
-    '<p class="note">' + (canPrefill ? 'Для MAX скопируйте текст и вставьте в чат.' :
-      'Скопируйте список и вставьте в чат.') + ' <a href="' + db.tel + '">' + e(db.phone) +
-    '</a></p><p id="feedback" class="feedback" role="status"></p>');
+  orderDraft = orderText(entries.map(([id, count]) => [id, amount(count)]));
+  showModal('order', 'Быстрый заказ', draftField(orderDraft) + checkout(orderDraft));
+}
+
+function showOrderDraft(visible) {
+  sheetBody.querySelector('.draft-field').hidden = !visible;
+  sheetBody.querySelector('[data-action="order-cart"]')?.setAttribute('aria-expanded', visible);
 }
 
 async function copyText(value) {
@@ -851,7 +1163,7 @@ document.addEventListener('click', async event => {
     find();
   }
   if (action === 'close') closeModal();
-  if (action === 'cart') showModal('cart', 'Список заказа', cartHtml());
+  if (action === 'cart') showModal('cart', 'Корзина', cartHtml());
   if (action === 'filter') {
     const filter = filters.get(currentGroup) || {};
     filter[button.dataset.filter] = button.dataset.value;
@@ -862,29 +1174,68 @@ document.addEventListener('click', async event => {
     const control = button.closest('[data-qty]');
     const input = control.querySelector('input');
     input.value = amount(amount(input.value) + (action === 'plus' ? 1 : -1));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   }
   if (action === 'add' && activeItem) {
     const id = activeItem.id;
     const value = amount(view.querySelector('[data-qty] input').value);
     cart[id] = amount((cart[id] || 0) + value);
+    updatePrimary(true);
     saveCart();
-    status.textContent = 'Добавлено в список';
-    button.textContent = 'Добавлено в список';
+    pulseCart();
+    status.textContent = 'Добавлено в корзину';
+  }
+  if (action === 'kit-add') {
+    const {id, quantity} = button.dataset;
+    const scrollTop = sheet.scrollTop;
+    cart[id] = amount((cart[id] || 0) + amount(quantity));
+    saveCart();
+    updateCartModal();
+    if (activeModal === 'cart') {
+      sheetBody.querySelector('[data-cart-line="' + id + '"] input').focus({ preventScroll: true });
+      sheet.scrollTop = scrollTop;
+    }
+    pulseCart();
+    status.textContent = 'Добавлено в корзину';
   }
   if (action === 'remove') {
+    const row = button.closest('.cart-line');
+    const lines = [...sheetBody.querySelectorAll('.cart-line')];
+    const nextId = lines[lines.indexOf(row) + 1]?.dataset.cartLine;
+    const scrollTop = sheet.scrollTop;
     delete cart[button.dataset.id];
     saveCart();
-    showModal('cart', 'Список заказа', cartHtml());
+    updateCartModal();
+    const next = nextId && sheetBody.querySelector('[data-cart-line="' + nextId + '"] a');
+    sheetTitle.tabIndex = -1;
+    (next || sheetTitle).focus({ preventScroll: true });
+    sheet.scrollTop = scrollTop;
   }
   if (action === 'order' && activeItem) {
     order([[activeItem.id, view.querySelector('[data-qty] input').value]]);
   }
-  if (action === 'order-cart' && Object.keys(cart).length) order(Object.entries(cart));
-  if (action === 'copy-order') {
+  if (action === 'order-cart') {
+    showOrderDraft(button.getAttribute('aria-expanded') !== 'true');
+  }
+  if (action === 'order-max' || action === 'copy-order') {
+    event.preventDefault();
+    const popup = action === 'order-max' ? window.open('', '_blank') : null;
+    if (popup) popup.opener = null;
     const copied = await copyText(orderDraft);
-    document.getElementById('feedback').textContent = copied ? 'Заявка скопирована.' : 'Выделите и скопируйте текст заявки.';
-    if (!copied) document.getElementById('draft').select();
+    const feedback = document.getElementById('feedback');
+    if (feedback) {
+      feedback.textContent = copied ? (action === 'order-max' ? 'Текст заказа скопирован — вставьте в чат' :
+        'Заявка скопирована.') : 'Выделите и скопируйте текст заявки.';
+      if (!copied) {
+        showOrderDraft(true);
+        document.getElementById('draft').select();
+      }
+    }
+    if (action === 'order-max') {
+      if (popup && copied) popup.location.replace(db.max);
+      else if (popup) popup.close();
+      else if (copied) window.location.assign(db.max);
+    }
   }
   if (action === 'share') {
     const copied = await copyText(new URL(lastRoute + '.html', location.href).href);
@@ -893,21 +1244,35 @@ document.addEventListener('click', async event => {
   }
 });
 
+function updateQuantity(input) {
+  const control = input.closest('[data-qty]');
+  if (!control || !input.matches('input') || input.value === '') return;
+  const id = control.dataset.qty;
+  if (!id) {
+    updatePrimary();
+    return;
+  }
+  const quantity = amount(input.value);
+  if (cart[id] === quantity) return;
+  cart[id] = quantity;
+  saveCart();
+  updateCartModal(id);
+}
+
 document.addEventListener('input', event => {
   if (event.target.matches('.search-input')) {
     searchTerm = event.target.value;
     find();
+  } else {
+    updateQuantity(event.target);
   }
 });
 
 document.addEventListener('change', event => {
-  const control = event.target.closest('[data-qty]');
-  if (control && event.target.matches('input')) {
-    event.target.value = amount(event.target.value);
-    if (control.dataset.qty) {
-      cart[control.dataset.qty] = Number(event.target.value);
-      saveCart();
-    }
+  const input = event.target;
+  if (input.matches('[data-qty] input')) {
+    input.value = amount(input.value);
+    updateQuantity(input);
   }
 });
 
@@ -915,7 +1280,7 @@ document.addEventListener('keydown', event => {
   if (!activeModal) return;
   if (event.key === 'Escape') closeModal();
   if (event.key === 'Tab') {
-    const controls = sheet.querySelectorAll('a[href], button, input, textarea');
+    const controls = [...sheet.querySelectorAll('a[href], button, input, textarea')].filter(control => control.getClientRects().length);
     const first = controls[0];
     const last = controls[controls.length - 1];
     if ((event.shiftKey && document.activeElement === first) ||
@@ -926,7 +1291,18 @@ document.addEventListener('keydown', event => {
   }
 });
 
-window.addEventListener('hashchange', route);
-if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
-route();
-if (window.catalogSearchRequested) openSearch();
+function boot() {
+  kitIndex = buildKitIndex();
+  dock = document.createElement('div');
+  dock.id = 'dock';
+  dock.className = 'dock';
+  dock.hidden = true;
+  dock.innerHTML = '<button type="button" class="dock-pill" data-action="cart" aria-live="polite"></button>';
+  document.body.appendChild(dock);
+  window.addEventListener('hashchange', route);
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  route();
+  if (window.catalogSearchRequested) openSearch();
+}
+
+boot();
