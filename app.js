@@ -344,6 +344,7 @@ const PREFERRED_MU_DIAM = {
   straumann: '4.6',
   'nobel-biocare': '4.8',
   megagen: '4.8',
+  neodent: '4.8',
 };
 
 function extractDiam(item) {
