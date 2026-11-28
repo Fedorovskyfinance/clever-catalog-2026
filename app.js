@@ -326,33 +326,453 @@ function normalize(text) {
   return String(text).toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]/g, '');
 }
 
+const RU_TO_EN_KEY = {
+  'й':'q','ц':'w','у':'e','к':'r','е':'t','н':'y','г':'u','ш':'i','щ':'o','з':'p',
+  'ф':'a','ы':'s','в':'d','а':'f','п':'g','р':'h','о':'j','л':'k','д':'l',
+  'я':'z','ч':'x','с':'c','м':'v','и':'b','т':'n','ь':'m'
+};
+const EN_TO_RU_KEY = Object.fromEntries(Object.entries(RU_TO_EN_KEY).map(([r, l]) => [l, r]));
+const LOOKALIKE_TO_RU = { a:'а', e:'е', o:'о', p:'р', c:'с', x:'х', k:'к', m:'м', t:'т', h:'н', y:'у', b:'в' };
+const LOOKALIKE_TO_EN = { 'а':'a','е':'e','о':'o','р':'p','с':'c','х':'x','к':'k','м':'m','т':'t','н':'h','у':'y','в':'b' };
+
+const SYSTEM_ALIASES = {
+  osstem: ['osstem','ос','остем','астем','остэм','астэм','остемм','осстем','осстэм','ostem','ostemm'],
+  dentium: ['dentium','дентиум','дентум','дэнтиум','суперлайн','superline','имплантиум','implantium','sl'],
+  straumann: ['straumann','штрауман','штрауманн','штравман','страуман','страуманн','штраум','strauman','iti','bl','blx','tl','nc','rc','бл','блх','тл','нц','рц'],
+  'nobel-biocare': ['nobel','biocare','нобель','нобел','нобелбиокеар','нобельбиокеар','актив','active','реплейс','replace','коннекал','conical','трилоб','trilobe','нп','рп','вп','np','rp','wp'],
+  megagen: ['megagen','мегаген','мегаджен','мегажен','эниридж','anyridge','эниван','anyone'],
+  astra: ['astra','astratech','астра','астратек','астратэк','ev','tx'],
+  bego: ['bego','бего','бэго','semados','семадос'],
+  adin: ['adin','адин','адын','touareg','туарег'],
+  neo: ['neo','neobiotech','нео','необиотек','необайотек'],
+  mis: ['mis','мис','мисс','seven','севен','c1','с1','m4','м4'],
+  'alpha-bio': ['alphabio','alpha','альфа','альфабио','abt','абт'],
+  dio: ['dio','дио','uf','уф'],
+  'b-b': ['bb','b&b','биэндби','бэндб','бб'],
+  anthogyr: ['anthogyr','антожир','антогир','axiom','аксиом'],
+  cortex: ['cortex','кортекс','кортэкс'],
+  icx: ['icx','ицх','айсикс','исикс','айсиэкс'],
+  sic: ['sic','сик','сиц'],
+  neodent: ['neodent','неодент','неодэнт','gm','гм','грандморс'],
+  ankylos: ['ankylos','анкилос','анкилоз'],
+  snucone: ['snucone','снукон','снюкон','снуконе'],
+  riellens: ['riellens','риелленс','риленс'],
+  sg: ['sg','сг'],
+  universal: ['universal','юниверсал','универсал','универсальный']
+};
+
+const TYPE_GROUPS = [
+  { id: 'mu', label: 'Мультиюниты', types: ['straight-multiunits','angled-multiunits'], muBoost: true,
+    aliases: ['мю','мульти','мультик','мультики','мультиюнит','мультиюниты','мультиюнита','multiunit','multiunits','multi','mu'] },
+  { id: 'healing', label: 'Формирователи десны', types: ['healing'],
+    aliases: ['фдм','формик','формики','формирователь','формирователи','формировательдесны','healing','хилинг','десны'] },
+  { id: 'tibase', label: 'Титановые основы', types: ['ti-bases','ti-bases-mu','ti-bases-level-unconfirmed'],
+    aliases: ['тибейз','тибейс','тибаза','тибазы','тиоснова','титановаяоснова','основа','основы','основание','основания','tibase','tibases','base','база'] },
+  { id: 'blank', label: 'Титановые заготовки', types: ['ti-blanks'],
+    aliases: ['премилл','премил','премилы','премиллы','заготовка','заготовки','тизаготовка','premill','premilled','blank','blanks','бланк','бланки'] },
+  { id: 'scanbody', label: 'Сканбоди', types: ['scanbodies','scanbodies-mu'],
+    aliases: ['сканбоди','скан','сканмаркер','сканмаркеры','маркер','scanbody','scanbodies','scan'] },
+  { id: 'transfer', label: 'Трансферы', types: ['open-transfers','closed-transfers','disposable-transfers','transfers-generic','open-transfers-mu','closed-transfers-mu','transfers-generic-mu','closed-transfers-level-unconfirmed'],
+    aliases: ['трансфер','трансферы','оттискной','оттискные','оттиск','копинг','ложка','transfer','transfers','coping','pickup'] },
+  { id: 'analog', label: 'Аналоги', types: ['analogs','analogs-mu'],
+    aliases: ['аналог','аналоги','лабораторный','реплика','реплики','analog','analogs','replica','гипсовый'] },
+  { id: 'cap', label: 'Защитные колпачки', types: ['caps','caps-mu'],
+    aliases: ['колпачок','колпачки','колпак','колпаки','защитный','заживляющий','cap','caps','protective'] },
+  { id: 'temp', label: 'Временные абатменты', types: ['temporary-abutments','temporary-abutments-mu'],
+    aliases: ['временный','временные','времянка','цилиндр','temporary','temp'] },
+  { id: 'abutment', label: 'Абатменты', types: ['straight-abutments','angled-abutments','ball-abutments','temporary-abutments','temporary-abutments-mu'],
+    aliases: ['абатмент','абатменты','абатмант','abutment','abutments'] },
+  { id: 'locator', label: 'Локаторы', types: ['locators'],
+    aliases: ['локатор','локаторы','locator','locators'] },
+  { id: 'ball', label: 'Шаровидные абатменты', types: ['ball-abutments'],
+    aliases: ['шаровидный','шаровидные','шарик','ball'] },
+  { id: 'screw', label: 'Винты', types: ['screws','screws-mu','screws-level-unconfirmed','transfer-screws-mu'],
+    aliases: ['винт','винты','винтик','screw','screws'] },
+  { id: 'cover', label: 'Винты-заглушки', types: ['cover-screws'],
+    aliases: ['заглушка','заглушки','винтзаглушка','coverscrew','cover'] },
+  { id: 'driver', label: 'Отвёртки', types: ['drivers','drivers-mu'],
+    aliases: ['отвертка','отвертки','ключ','ключи','драйвер','driver','drivers','screwdriver'] },
+  { id: 'holder', label: 'Оттискодержатели', types: ['impression-holders','impression-holders-mu'],
+    aliases: ['оттискодержатель','оттискодержатели','держатель','holder'] },
+  { id: 'pos', label: 'Позиционеры', types: ['positioning-aids'],
+    aliases: ['позиционер','позиционеры','positioner'] },
+  { id: 'ring', label: 'Направляющие кольца', types: ['guide-rings'],
+    aliases: ['кольцо','кольца','направляющее','ring'] },
+  { id: 'box', label: 'Боксы для инструментов', types: ['instrument-boxes'],
+    aliases: ['бокс','боксы','кассета','box'] }
+];
+
+const MODIFIER_ALIASES = [
+  { id: 'angled', label: 'угловой', aliases: ['угловой','угловые','угловых','угл','angled','angle'], test: e => e.isAngled },
+  { id: 'straight', label: 'прямой', aliases: ['прямой','прямые','прямых','прям','straight'], test: e => e.isStraight },
+  { id: 'open', label: 'открытая ложка', aliases: ['открытая','открытый','открытые','откр','open','pickup'], test: e => e.type.includes('open-transfers') },
+  { id: 'closed', label: 'закрытая ложка', aliases: ['закрытая','закрытый','закрытые','закр','closed'], test: e => e.type.includes('closed-transfers') },
+  { id: 'mini', label: 'Mini', aliases: ['mini','мини'], test: e => e.rawText.includes('mini') },
+  { id: 'regular', label: 'Regular', aliases: ['regular','регуляр','рег'], test: e => e.rawText.includes('regular') },
+  { id: 'hex', label: 'Hex', aliases: ['hex','гекс','шестигранник'], test: e => e.rawText.includes('шестигранник') && !e.rawText.includes('без шестигранника') },
+  { id: 'nonhex', label: 'Non-Hex', aliases: ['nonhex','нонгекс'], test: e => e.rawText.includes('без шестигранника') },
+  { id: 'd3', label: '3D', aliases: ['3d','3д'], test: e => /\b3d\b/i.test(e.rawText) }
+];
+
+const PHRASE_JOINS = [
+  [/скан[\s-]+боди/g, 'сканбоди'], [/ти[\s-]+бейз/g, 'тибейз'], [/ти[\s-]+бейс/g, 'тибейс'],
+  [/ти[\s-]+баз[аы]?/g, 'тибаза'], [/титанов[а-я]+\s+основ[а-я]+/g, 'титановаяоснова'],
+  [/альфа[\s-]+био/g, 'альфабио'], [/alpha[\s-]+bio/g, 'alphabio'],
+  [/астра[\s-]+т[еэ]к/g, 'астратек'], [/astra[\s-]+tech/g, 'astratech'],
+  [/нобел[ья]?\s+биокеар/g, 'нобельбиокеар'], [/nobel\s+biocare/g, 'nobel'],
+  [/би\s+энд\s+би/g, 'биэндби'], [/б\s*&\s*б/g, 'бб'],
+  [/винт[\s-]+заглушк[аи]?/g, 'винтзаглушка'], [/non[\s-]+hex/g, 'nonhex'],
+  [/pre[\s-]*mill(?:ed)?/g, 'premill'], [/ti[\s-]+base/g, 'tibase'],
+  [/формировател[ьяи]+\s+десны/g, 'формировательдесны'],
+  [/без\s+шестигранник[а]?/g, 'nonhex']
+];
+
+const QUICK_EXAMPLES = [
+  'Osstem мю 17', 'Дентиум формик 4,5', 'Штрауман тибаза',
+  'Нобель сканбоди', 'TSMA 5030', 'Мегаген аналог'
+];
+
+function flipLayout(word, map) {
+  let out = '';
+  let changed = false;
+  for (const ch of word) {
+    if (map[ch]) { out += map[ch]; changed = true; } else { out += ch; }
+  }
+  return changed ? out : '';
+}
+
+function fixMixedScript(word) {
+  const hasCyr = /[а-я]/.test(word);
+  const hasLat = /[a-z]/.test(word);
+  if (!(hasCyr && hasLat)) return word;
+  const cyrCount = (word.match(/[а-я]/g) || []).length;
+  const latCount = (word.match(/[a-z]/g) || []).length;
+  const map = cyrCount >= latCount ? LOOKALIKE_TO_RU : LOOKALIKE_TO_EN;
+  return word.replace(/[a-zа-я]/g, ch => map[ch] || ch);
+}
+
+function dlDist(a, b, maxD) {
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > maxD) return maxD + 1;
+  const d = Array.from({ length: la + 1 }, () => new Array(lb + 1).fill(0));
+  for (let i = 0; i <= la; i++) d[i][0] = i;
+  for (let j = 0; j <= lb; j++) d[0][j] = j;
+  for (let i = 1; i <= la; i++) {
+    let rowMin = maxD + 1;
+    for (let j = 1; j <= lb; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let val = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        val = Math.min(val, d[i - 2][j - 2] + 1);
+      }
+      d[i][j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxD) return maxD + 1;
+  }
+  return d[la][lb];
+}
+
+function canonNum(str) {
+  const n = parseFloat(String(str).replace(',', '.'));
+  return Number.isFinite(n) ? String(n) : '';
+}
+
+function extractNumbers(text) {
+  const set = new Set();
+  const matches = String(text).match(/\d+(?:[.,]\d+)?/g) || [];
+  for (const m of matches) {
+    const c = canonNum(m);
+    if (c) set.add(c);
+  }
+  return set;
+}
+
+const searchIndex = allItems.map(item => {
+  const groupTitle = (db.groups[item.group] && db.groups[item.group].title) || '';
+  const rawJoined = [item.system, item.title, item.name, item.type_ru, groupTitle,
+    item.dimensions, item.size_label, item.line, item.platform, item.direction,
+    item.article, item.oem].filter(Boolean).join(' ').toLowerCase().replace(/ё/g, 'е');
+  const codes = [item.article, item.oem].filter(Boolean).map(normalize);
+  const words = (rawJoined.match(/[a-zа-я0-9]+/g) || []);
+  const nums = extractNumbers([item.dimensions, item.size_label, item.name].filter(Boolean).join(' '));
+  const angles = new Set();
+  for (const m of rawJoined.matchAll(/(\d+(?:[.,]\d+)?)\s*°/g)) {
+    const c = canonNum(m[1]);
+    if (c) angles.add(c);
+  }
+  return {
+    item,
+    sysSlug: item.system_slug,
+    type: item.type,
+    codes,
+    rawText: rawJoined,
+    normText: normalize(rawJoined),
+    words,
+    nums,
+    angles,
+    isMU: item.level === 'МЮ' || item.type.includes('multiunit') || item.type.endsWith('-mu'),
+    isAngled: item.direction === 'Угловой' || item.type.includes('angled'),
+    isStraight: item.direction === 'Прямой' || item.type.includes('straight')
+  };
+});
+
+function matchAliasList(token, aliases) {
+  const variants = [token];
+  const toEn = flipLayout(token, RU_TO_EN_KEY);
+  const toRu = flipLayout(token, EN_TO_RU_KEY);
+  if (toEn) variants.push(toEn);
+  if (toRu) variants.push(toRu);
+
+  for (const v of variants) {
+    if (aliases.includes(v)) return { kind: v === token ? 'exact' : 'layout', alias: v };
+  }
+  for (const v of variants) {
+    if (v.length >= 2) {
+      const pref = aliases.find(a => a.startsWith(v) && (v.length >= 3 || a === v || a.length <= 6));
+      if (pref) return { kind: 'prefix', alias: pref };
+    }
+  }
+  for (const v of variants) {
+    if (v.length >= 4) {
+      const maxD = v.length >= 7 ? 2 : 1;
+      for (const a of aliases) {
+        if (a.length >= 4 && dlDist(v, a, maxD) <= maxD) {
+          return { kind: 'fuzzy', alias: a };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function parseQuery(raw) {
+  let clean = String(raw).toLowerCase().replace(/ё/g, 'е').trim();
+  const fullCode = normalize(clean);
+  for (const [re, rep] of PHRASE_JOINS) clean = clean.replace(re, rep);
+  const rawTokens = clean.split(/[\s/;]+/).filter(Boolean).map(t => fixMixedScript(t.replace(/^[øØ]/, '')));
+
+  const parsed = [];
+  const hints = [];
+  let hadCorrection = false;
+  let detectedSystem = '';
+  const detectedTypes = [];
+
+  for (const rawTok of rawTokens) {
+    const tok = rawTok.replace(/^[.,-]+|[.,-]+$/g, '');
+    if (!tok) continue;
+
+    // 1. Numeric / size token (e.g. 4,5 / 3мм / 17° / h3 / gh4.5 / d4.5)
+    const numMatch = tok.match(/^(?:gh|g\/h|ah|a\/h|h|d|l|ø)?(\d+(?:[.,]\d+)?)(?:мм|mm|°|гр)?$/i);
+    if (numMatch && !/^[a-zа-я]{2,}\d{3,}/.test(tok)) {
+      const num = canonNum(numMatch[1]);
+      parsed.push({ kind: 'num', raw: tok, num, isAngle: /°|гр/.test(tok) || ['15','17','25','30'].includes(num) });
+      hints.push(/°|гр/.test(tok) ? num + '°' : num);
+      continue;
+    }
+
+    // 2. System alias / fuzzy / layout
+    let sysHit = null;
+    for (const [slug, aliases] of Object.entries(SYSTEM_ALIASES)) {
+      if (!db.systems[slug]) continue;
+      const m = matchAliasList(tok, aliases);
+      if (m && (!sysHit || (m.kind === 'exact' && sysHit.kind !== 'exact'))) {
+        sysHit = { slug, ...m };
+        if (m.kind === 'exact') break;
+      }
+    }
+    // 3. Type alias / fuzzy / layout
+    let typeHit = null;
+    for (const grp of TYPE_GROUPS) {
+      const m = matchAliasList(tok, grp.aliases);
+      if (m && (!typeHit || (m.kind === 'exact' && typeHit.kind !== 'exact'))) {
+        typeHit = { grp, ...m };
+        if (m.kind === 'exact') break;
+      }
+    }
+    // 4. Modifier alias
+    let modHit = null;
+    for (const mod of MODIFIER_ALIASES) {
+      const m = matchAliasList(tok, mod.aliases);
+      if (m && (m.kind === 'exact' || m.kind === 'layout' || (m.kind === 'fuzzy' && tok.length >= 5))) {
+        modHit = { mod, ...m };
+        break;
+      }
+    }
+
+    // Prefer exact match if both system and type matched (e.g. 'ос' -> Osstem)
+    if (sysHit && (!typeHit || sysHit.kind === 'exact' || (sysHit.kind === 'prefix' && typeHit.kind === 'fuzzy'))) {
+      const sysLabel = db.systems[sysHit.slug].label;
+      if (!detectedSystem) detectedSystem = sysHit.slug;
+      parsed.push({ kind: 'system', raw: tok, slug: sysHit.slug, matchKind: sysHit.kind,
+        lineHint: ['bl','blx','tl','nc','rc','ev','tx','gm','c1','m4','sl','np','rp','wp','uf',
+          'бл','блх','тл','нц','рц','нп','рп','вп','гм','с1','м4','уф',
+          'эниридж','anyridge','эниван','anyone','актив','active','реплейс','replace','суперлайн','superline'].includes(sysHit.alias) ? sysHit.alias : '' });
+      if (sysHit.kind !== 'exact' || normalize(tok) !== normalize(sysLabel)) hadCorrection = true;
+      if (!hints.includes(sysLabel)) hints.push(sysLabel);
+      continue;
+    }
+    if (typeHit) {
+      detectedTypes.push(typeHit.grp);
+      parsed.push({ kind: 'type', raw: tok, grp: typeHit.grp, matchKind: typeHit.kind });
+      if (typeHit.kind !== 'exact' || tok !== typeHit.grp.label.toLowerCase()) hadCorrection = true;
+      if (!hints.includes(typeHit.grp.label)) hints.push(typeHit.grp.label);
+      continue;
+    }
+    if (modHit) {
+      parsed.push({ kind: 'mod', raw: tok, mod: modHit.mod, matchKind: modHit.kind });
+      if (modHit.kind !== 'exact') hadCorrection = true;
+      if (!hints.includes(modHit.mod.label)) hints.push(modHit.mod.label);
+      continue;
+    }
+
+    // 5. Fallback general text / article token (with layout variants)
+    const variants = [normalize(tok)];
+    const flEn = flipLayout(tok, RU_TO_EN_KEY);
+    const flRu = flipLayout(tok, EN_TO_RU_KEY);
+    if (flEn) variants.push(normalize(flEn));
+    if (flRu) variants.push(normalize(flRu));
+    parsed.push({ kind: 'text', raw: tok, norm: normalize(tok), variants: variants.filter(Boolean) });
+  }
+  return { fullCode, parsed, hints, hadCorrection, detectedSystem, detectedTypes };
+}
+
+function smartSearch(raw) {
+  const q = String(raw || '').trim();
+  if (!q) return { hits: [], hints: [], hadCorrection: false, detectedSystem: '' };
+  const { fullCode, parsed, hints, hadCorrection, detectedSystem, detectedTypes } = parseQuery(q);
+  const hasMuOnly = detectedTypes.length === 1 && detectedTypes[0].id === 'mu';
+  const hasMuAndOther = detectedTypes.length > 1 && detectedTypes.some(g => g.id === 'mu');
+
+  const scored = [];
+  for (const entry of searchIndex) {
+    let score = 0;
+    let matchedCount = 0;
+
+    // Direct article / OEM match (highest priority)
+    if (fullCode.length >= 3) {
+      if (entry.codes.includes(fullCode)) {
+        score += 1200;
+        matchedCount = parsed.length;
+      } else if (entry.codes.some(c => c.startsWith(fullCode))) {
+        score += 650;
+        matchedCount = parsed.length;
+      } else if (fullCode.length >= 4 && entry.codes.some(c => c.includes(fullCode))) {
+        score += 420;
+        matchedCount = parsed.length;
+      }
+    }
+
+    if (score === 0) {
+      for (const tok of parsed) {
+        if (tok.kind === 'system') {
+          if (entry.sysSlug === tok.slug) {
+            score += tok.matchKind === 'exact' ? 220 : tok.matchKind === 'prefix' ? 180 : 150;
+            if (tok.lineHint) {
+              const lh = tok.lineHint.replace('блх','blx').replace('бл','bl').replace('тл','tl')
+                .replace('нц','nc').replace('рц','rc').replace('нп','np').replace('рп','rp').replace('вп','wp')
+                .replace('гм','gm').replace('с1','c1').replace('м4','m4').replace('уф','uf')
+                .replace('эниридж','anyridge').replace('эниван','anyone').replace('актив','active')
+                .replace('реплейс','replace').replace('суперлайн','superline');
+              if (entry.words.includes(lh) || entry.rawText.includes(lh)) score += 90;
+            }
+            matchedCount++;
+          }
+        } else if (tok.kind === 'type') {
+          if (tok.grp.types.includes(entry.type)) {
+            score += 210;
+            if (hasMuOnly && (entry.type === 'straight-multiunits' || entry.type === 'angled-multiunits')) score += 60;
+            matchedCount++;
+          } else if (tok.grp.muBoost && entry.isMU) {
+            score += hasMuAndOther ? 180 : 95;
+            matchedCount++;
+          }
+        } else if (tok.kind === 'mod') {
+          if (tok.mod.test(entry)) {
+            score += 130;
+            matchedCount++;
+          }
+        } else if (tok.kind === 'num') {
+          if (entry.angles.has(tok.num) && tok.isAngle) {
+            score += 160;
+            matchedCount++;
+          } else if (entry.nums.has(tok.num)) {
+            score += 135;
+            matchedCount++;
+          } else if (entry.codes.some(c => c.includes(tok.num.replace('.', '')))) {
+            score += 75;
+            matchedCount++;
+          }
+        } else if (tok.kind === 'text') {
+          if (tok.variants.some(v => v && entry.codes.some(c => c.includes(v)))) {
+            score += 240;
+            matchedCount++;
+          } else if (tok.variants.some(v => v && entry.normText.includes(v))) {
+            score += 120;
+            matchedCount++;
+          } else if (tok.norm.length >= 4) {
+            const maxD = tok.norm.length >= 7 ? 2 : 1;
+            if (entry.words.some(w => w.length >= 4 && dlDist(tok.norm, w, maxD) <= maxD)) {
+              score += 70;
+              matchedCount++;
+            }
+          }
+        }
+      }
+    }
+
+    if (score > 0) {
+      // Tie-breaker: популярные ключевые типы и карточки с фото и артикулом выше при равном счёте.
+      if (entry.type === 'straight-multiunits' || entry.type === 'angled-multiunits') score += 12;
+      else if (entry.type === 'healing' || entry.type.startsWith('ti-bases')) score += 9;
+      else if (entry.type.includes('transfers') || entry.type.startsWith('scanbodies')) score += 7;
+      if (entry.codes.length) score += 4;
+      if (entry.item.image) score += 3;
+      scored.push({ score, matchedCount, item: entry.item });
+    }
+  }
+
+  const totalTokens = Math.max(1, parsed.length);
+  let hits = scored.filter(h => h.matchedCount >= totalTokens);
+  if (!hits.length && totalTokens >= 2) {
+    hits = scored.filter(h => h.matchedCount >= totalTokens - 1);
+  }
+  hits.sort((a, b) => b.matchedCount - a.matchedCount || b.score - a.score);
+  return { hits, hints, hadCorrection, detectedSystem };
+}
+
 function find() {
   const node = document.getElementById('search-results');
   const q = searchTerm.trim();
   if (!q) {
-    node.innerHTML = '<p class="empty">Введите артикул, название или тип изделия.</p>';
+    const chips = QUICK_EXAMPLES.map(ex =>
+      '<button type="button" class="search-chip" data-action="quick-search" data-query="' + e(ex) + '">' + e(ex) + '</button>'
+    ).join('');
+    node.innerHTML = '<p class="empty">Ищите по артикулу, системе, сленгу или размеру:</p>' +
+      '<div class="search-chips">' + chips + '</div>';
     return;
   }
-  const terms = q.split(/\s+/).map(normalize).filter(Boolean);
-  const hits = allItems.map(item => {
-    const codes = [item.article, item.oem].filter(Boolean).map(normalize);
-    const text = normalize([item.title, item.name, item.type_ru, db.groups[item.group].title,
-      item.dimensions, item.article, item.oem, item.system].join(' '));
-    const score = codes.includes(normalize(q)) ? 2 : terms.every(term => text.includes(term)) ? 1 : 0;
-    return { score: terms.length ? score : 0, item };
-  }).filter(hit => hit.score).sort((a, b) => b.score - a.score);
-  node.innerHTML = hits.length ? '<p class="empty">' + countText(hits.length) + '</p>' +
-    hits.map(({ item }) => '<a class="hit" href="#p/' + item.id + '">' + e(item.title) +
+  const { hits, hints, hadCorrection, detectedSystem } = smartSearch(q);
+  const sysObj = detectedSystem && db.systems[detectedSystem];
+  const sysJump = sysObj ? ' <a class="search-sys-jump" href="#' + e(detectedSystem) + '">Открыть ' + e(sysObj.label) + ' →</a>' : '';
+  const hintBar = hits.length && (hadCorrection || sysObj) && hints.length ?
+    '<div class="search-hint"' + (sysObj ? ' style="--sys-accent:' + e(sysObj.color) + ';--sys-tint:' + e(sysObj.tint) + '"' : '') +
+    '>Показано: <b>' + e(hints.join(' · ')) + '</b>' + sysJump + '</div>' : '';
+  const shown = hits.slice(0, 60);
+  const countLabel = hits.length > shown.length ?
+    countText(hits.length) + ' (показаны первые ' + shown.length + ')' : countText(hits.length);
+  node.innerHTML = hits.length ? hintBar + '<p class="empty">' + countLabel + '</p>' +
+    shown.map(({ item }) => '<a class="hit" href="#p/' + item.id + '">' + e(item.title) +
       (itemCode(item) ? '<span class="code">' + e(itemCode(item)) +
         (item.article && item.oem && item.article !== item.oem ? ' · OEM ' + e(item.oem) : '') + '</span>' : '') +
       '<small>' + e([item.system, item.dimensions].filter(Boolean).join(' · ')) + '</small></a>').join('') :
-    '<p class="empty">Ничего не найдено. Проверьте артикул или введите название.</p>';
+    '<p class="empty">Ничего не найдено. Попробуйте систему, тип детали или артикул (например: «остем мю 17» или «TSMA5030»).</p>';
 }
 
 function openSearch() {
   showModal('search', 'Поиск по каталогу',
-    '<input class="search-input" type="search" aria-label="Артикул, название или тип" ' +
-    'placeholder="Артикул, название или тип" autocapitalize="off" value="' + e(searchTerm) +
+    '<input class="search-input" type="search" aria-label="Артикул, система, сленг или размер" ' +
+    'placeholder="Например: остем мю 17, формик 4,5, TSMA5030" autocapitalize="off" value="' + e(searchTerm) +
     '"><div id="search-results" aria-live="polite"></div>');
   find();
 }
@@ -424,6 +844,12 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const { action } = button.dataset;
   if (action === 'search') openSearch();
+  if (action === 'quick-search') {
+    searchTerm = button.dataset.query || '';
+    const input = sheetBody.querySelector('.search-input');
+    if (input) { input.value = searchTerm; input.focus(); }
+    find();
+  }
   if (action === 'close') closeModal();
   if (action === 'cart') showModal('cart', 'Список заказа', cartHtml());
   if (action === 'filter') {

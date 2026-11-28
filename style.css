@@ -127,7 +127,13 @@ img { display: block; max-width: 100%; }
 .sheet { background: white; width: 100%; max-width: 425px; padding: 12px 19px 18px; max-height: 85vh; overflow-y: auto; overscroll-behavior: contain; }
 .sheetbar { min-height: 48px; background: white; }
 .close { width: 44px; height: 44px; flex: none; text-align: center; font-size: 29px; }
-.search-input, .draft { width: 100%; margin: 6px 0 9px; border: 1px solid #94949e; border-radius: 0; padding: 10px; font-size: 16px; background: #fff; }
+.search-input, .draft { width: 100%; margin: 6px 0 9px; border: 1px solid #94949e; border-radius: 6px; padding: 10px 12px; font-size: 16px; background: #fff; }
+.search-chips { display: flex; flex-wrap: wrap; gap: 7px; padding: 4px 0 10px; }
+.search-chip { min-height: 34px; padding: 5px 11px; border-radius: 17px; background: var(--wash); border: 1px solid var(--line); font-size: 13.5px; color: var(--ink); }
+.search-chip:active { background: var(--ink); color: #fff; }
+.search-hint { margin: 4px 0 2px; padding: 7px 11px; border-radius: 6px; background: var(--sys-tint, var(--wash)); border-left: 3px solid var(--sys-accent, var(--ink)); font-size: 13.5px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.search-hint b { color: var(--sys-accent, var(--ink)); font-weight: 600; }
+.search-sys-jump { color: var(--sys-accent, var(--ink)); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 .hit { display: block; border-bottom: 1px solid var(--line); padding: 11px 0; overflow-wrap: anywhere; }
 .hit small, .hit .code { display: block; margin-top: 4px; color: var(--muted); font-size: 14px; }
 .empty { padding: 12px 0; color: var(--muted); }
