@@ -223,6 +223,13 @@ function sysRail(activeSlug) {
   return '<nav class="sys-rail" aria-label="Быстрый переход по системам">' + pills + '</nav>';
 }
 
+function bookFoot() {
+  return '<footer class="bookfoot"><div>CLEVER DENTAL · ' + e(db.phone_label || 'Отдел продаж') +
+    ': <a href="' + e(db.tel) + '">' + e(db.phone) + '</a></div>' +
+    '<p class="bookfoot-note">Справочный каталог для врачей-стоматологов и зубных техников. ' +
+    'Не является публичной офертой (ст. 437 ГК РФ). Совместимые компоненты; товарные знаки систем принадлежат их правообладателям.</p></footer>';
+}
+
 function systemsView() {
   const systemCards = Object.entries(db.systems).map(([key, system]) =>
     '<a class="system-card' + (topSystems.has(key) ? ' top-system' : '') +
@@ -232,8 +239,7 @@ function systemsView() {
   return '<section class="page systems">' + bar('', 'Каталог') +
     '<div class="systemtitle"><h1>Системы</h1><p>Нажмите на систему — ' + countText(allItems.length) +
     '</p></div><nav class="grid" aria-label="Системы">' + systemCards + '</nav>' +
-    '<footer class="bookfoot">CLEVER DENTAL · ' + e(db.phone_label || 'Отдел продаж') +
-    ': <a href="' + e(db.tel) + '">' + e(db.phone) + '</a></footer></section>';
+    bookFoot() + '</section>';
 }
 
 function systemView(system) {
@@ -259,8 +265,7 @@ function systemView(system) {
     '</p></div><div class="tilegroup">' + tiles +
     '</div><nav class="types-nav" aria-label="Типы изделий"><h2>Все типы изделий</h2>' +
     groups + '</nav><button class="subaction" data-action="share">Скопировать ссылку на систему</button>' +
-    '<footer class="bookfoot">CLEVER DENTAL · ' + e(db.phone_label || 'Отдел продаж') +
-    ': <a href="' + e(db.tel) + '">' + e(db.phone) + '</a></footer></section>';
+    bookFoot() + '</section>';
 }
 
 function displaySize(text) {
